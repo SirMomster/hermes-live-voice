@@ -275,7 +275,40 @@ describe("config", () => {
       historyLimit: 300,
       retentionMs: 24 * 60 * 60 * 1_000,
       pollIntervalMs: 750,
+      resultSafety: {
+        url: undefined,
+        kevModel: "kev-4b",
+        summaryModel: "gemma4-e2b",
+        noulThreshold: 0.5,
+        timeoutMs: 10_000,
+        maxInputChars: 16_000,
+        maxSummaryChars: 280,
+      },
     });
+  });
+
+  it("configures the task-result safety screen", () => {
+    expect(loadConfig().tasks.resultSafety.url).toBeUndefined();
+    const config = loadConfig({
+      HERMES_LIVE_TASK_SAFETY_URL: "http://models.local:8080/",
+      HERMES_LIVE_TASK_SAFETY_KEV_MODEL: "kev-4b",
+      HERMES_LIVE_TASK_SAFETY_SUMMARY_MODEL: "gemma4-e2b",
+      HERMES_LIVE_TASK_SAFETY_NOUL_THRESHOLD: "0.25",
+      HERMES_LIVE_TASK_SAFETY_TIMEOUT_MS: "4000",
+      HERMES_LIVE_TASK_SAFETY_MAX_INPUT_CHARS: "4096",
+      HERMES_LIVE_TASK_SAFETY_MAX_SUMMARY_CHARS: "160",
+    });
+    expect(config.tasks.resultSafety).toEqual({
+      url: "http://models.local:8080",
+      kevModel: "kev-4b",
+      summaryModel: "gemma4-e2b",
+      noulThreshold: 0.25,
+      timeoutMs: 4_000,
+      maxInputChars: 4_096,
+      maxSummaryChars: 160,
+    });
+    expect(() => loadConfig({ HERMES_LIVE_TASK_SAFETY_NOUL_THRESHOLD: "1.5" })).toThrow();
+    expect(() => loadConfig({ HERMES_LIVE_TASK_SAFETY_URL: "not-a-url" })).toThrow();
   });
 
   it("requires an explicit trust opt-in for declared read-only parallelism", () => {

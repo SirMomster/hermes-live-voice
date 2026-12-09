@@ -976,6 +976,15 @@ function testConfig(
       historyLimit: 200,
       retentionMs: 7 * 24 * 60 * 60 * 1_000,
       pollIntervalMs: 25,
+      resultSafety: {
+        url: undefined,
+        kevModel: "kev-4b",
+        summaryModel: "gemma4-e2b",
+        noulThreshold: 0.5,
+        timeoutMs: 10_000,
+        maxInputChars: 16_000,
+        maxSummaryChars: 280,
+      },
     },
     realtime: { provider: "openai", model: "gpt-realtime-2", ...overrides.realtime },
     local: {

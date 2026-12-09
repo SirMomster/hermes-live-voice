@@ -33,6 +33,7 @@ import {
   type LiveModelSession,
 } from "./ports/realtime-model.port.js";
 import { buildSystemInstruction } from "./system-instruction.js";
+import { screenAndSummarizeTaskOutput } from "./task-result-safety.js";
 import {
   isTaskNotificationState,
   projectSupersededTaskNotification,
@@ -1198,6 +1199,41 @@ export class LiveGatewaySession {
     });
   }
 
+  /**
+   * Builds the spoken announcement for finished task notifications. The fixed
+   * gateway digest is the fail-closed default; when a task-result safety
+   * screen is configured and the single completed record carries output, the
+   * result is screened by the local decision model and, only if it passes,
+   * compressed by the summary model into the announcement.
+   */
+  private async buildTaskAnnouncement(records: TaskRecord[]): Promise<string> {
+    const digest = notificationDigest(records);
+    // Defense in depth: a hand-built config may omit the safety block; the
+    // fixed digest must survive any config shape.
+    const safety = this.deps.config.tasks.resultSafety;
+    const url = safety?.url;
+    if (url === undefined || records.length !== 1) return digest;
+    const record = records[0];
+    if (record === undefined || record.status !== "completed") return digest;
+    const output = typeof record.output === "string" ? record.output.trim() : "";
+    if (output === "") return digest;
+    const screened = await screenAndSummarizeTaskOutput(output, { ...safety, url });
+    if (!screened.safe) {
+      this.deps.logger.info("task result announcement kept the fixed digest", {
+        sessionId: this.id,
+        taskId: record.taskId,
+        reason: screened.reason,
+      });
+      return digest;
+    }
+    this.deps.logger.info("task result announcement summarized", {
+      sessionId: this.id,
+      taskId: record.taskId,
+      injectionNoul: screened.injectionNoul,
+    });
+    return `Your background task is finished. ${screened.summary}`;
+  }
+
   private async flushNotifications(): Promise<void> {
     if (
       this.closing ||
@@ -1269,7 +1305,7 @@ export class LiveGatewaySession {
       }
 
       this.notificationResponsePending = true;
-      const announcement = notificationDigest(records);
+      const announcement = await this.buildTaskAnnouncement(records);
       const context = `[HERMES_LIVE_TASK_EVENT_V1:${this.notificationToken}] ${JSON.stringify({ announcement })}`;
       await withAbortAndDeadline(
         this.liveSession.sendTaskNotification({ context, announcement }),

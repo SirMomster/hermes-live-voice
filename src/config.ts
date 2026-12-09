@@ -83,6 +83,16 @@ const EnvSchema = z.object({
   HERMES_LIVE_TASK_HISTORY_LIMIT: z.coerce.number().int().min(10).max(1_000).default(200),
   HERMES_LIVE_TASK_RETENTION_HOURS: z.coerce.number().int().min(1).max(8_760).default(168),
   HERMES_LIVE_TASK_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2_000),
+  HERMES_LIVE_TASK_SAFETY_URL: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().url().optional(),
+  ),
+  HERMES_LIVE_TASK_SAFETY_KEV_MODEL: z.string().trim().min(1).max(128).default("kev-4b"),
+  HERMES_LIVE_TASK_SAFETY_SUMMARY_MODEL: z.string().trim().min(1).max(128).default("gemma4-e2b"),
+  HERMES_LIVE_TASK_SAFETY_NOUL_THRESHOLD: z.coerce.number().min(0).max(1).default(0.5),
+  HERMES_LIVE_TASK_SAFETY_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(10_000),
+  HERMES_LIVE_TASK_SAFETY_MAX_INPUT_CHARS: z.coerce.number().int().min(256).max(64_000).default(16_000),
+  HERMES_LIVE_TASK_SAFETY_MAX_SUMMARY_CHARS: z.coerce.number().int().min(40).max(2_000).default(280),
 
   HERMES_BASE_URL: HermesBaseUrlSchema.default("http://127.0.0.1:8642"),
   HERMES_AGENT_API_SERVER_KEY: z.string().optional(),
@@ -158,6 +168,15 @@ export interface AppConfig {
     historyLimit: number;
     retentionMs: number;
     pollIntervalMs: number;
+    resultSafety: {
+      url: string | undefined;
+      kevModel: string;
+      summaryModel: string;
+      noulThreshold: number;
+      timeoutMs: number;
+      maxInputChars: number;
+      maxSummaryChars: number;
+    };
   };
   realtime: {
     provider: RealtimeProvider;
@@ -233,6 +252,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       historyLimit: parsed.HERMES_LIVE_TASK_HISTORY_LIMIT,
       retentionMs: parsed.HERMES_LIVE_TASK_RETENTION_HOURS * 60 * 60 * 1_000,
       pollIntervalMs: parsed.HERMES_LIVE_TASK_POLL_INTERVAL_MS,
+      resultSafety: {
+        url: parsed.HERMES_LIVE_TASK_SAFETY_URL?.replace(/\/+$/u, ""),
+        kevModel: parsed.HERMES_LIVE_TASK_SAFETY_KEV_MODEL,
+        summaryModel: parsed.HERMES_LIVE_TASK_SAFETY_SUMMARY_MODEL,
+        noulThreshold: parsed.HERMES_LIVE_TASK_SAFETY_NOUL_THRESHOLD,
+        timeoutMs: parsed.HERMES_LIVE_TASK_SAFETY_TIMEOUT_MS,
+        maxInputChars: parsed.HERMES_LIVE_TASK_SAFETY_MAX_INPUT_CHARS,
+        maxSummaryChars: parsed.HERMES_LIVE_TASK_SAFETY_MAX_SUMMARY_CHARS,
+      },
     },
     realtime: {
       provider: parsed.HERMES_LIVE_PROVIDER,
