@@ -1306,6 +1306,18 @@ export class LiveGatewaySession {
 
       this.notificationResponsePending = true;
       const announcement = await this.buildTaskAnnouncement(records);
+      // Screening/summarising the announcement can outlive the session (e.g. a
+      // cold model load behind a client disconnect). Handing the notification
+      // to a closing provider session would orphan its promise, so requeue and
+      // let a later session replay it instead.
+      if (this.closing || this.abort.signal.aborted) {
+        this.notificationResponsePending = false;
+        for (const record of records) {
+          if (this.claimedNotifications.has(record.taskId)) this.releaseNotificationClaim(record.taskId);
+          this.pendingNotifications.set(record.taskId, structuredClone(record));
+        }
+        return;
+      }
       const context = `[HERMES_LIVE_TASK_EVENT_V1:${this.notificationToken}] ${JSON.stringify({ announcement })}`;
       await withAbortAndDeadline(
         this.liveSession.sendTaskNotification({ context, announcement }),
@@ -1929,7 +1941,13 @@ async function withAbortAndDeadline<T>(
   timeoutMs: number,
   message: string,
 ): Promise<T> {
-  if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  if (signal.aborted) {
+    // The caller promise never reaches the race below. Attach a no-op
+    // handler so a rejection here cannot surface as an unhandled rejection
+    // and crash the process.
+    void promise.catch(() => {});
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let rejectAbort!: (reason?: unknown) => void;
   const aborted = new Promise<never>((_, reject) => {
