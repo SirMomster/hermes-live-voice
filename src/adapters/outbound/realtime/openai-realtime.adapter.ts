@@ -950,6 +950,19 @@ export function normalizeOpenAIRealtimeEvent(
   ) {
     events.push({ type: "text", text: root.transcript, speaker: "assistant", final: true });
   }
+  // Live user captions: the local speech-to-speech pipeline streams Whisper
+  // partials while the user speaks. Forward the incremental deltas as live
+  // (non-final) user text so clients render captions in real time. The
+  // .completed event below still terminates the turn, matching the
+  // interim-to-final shape the Gemini provider uses for input transcripts.
+  if (
+    options.includeCompletedInputTranscript
+    && root?.type === "conversation.item.input_audio_transcription.delta"
+    && typeof root.delta === "string"
+    && root.delta.length > 0
+  ) {
+    events.push({ type: "text", text: root.delta, speaker: "user", final: false });
+  }
   if (
     options.includeCompletedInputTranscript
     && root?.type === "conversation.item.input_audio_transcription.completed"
