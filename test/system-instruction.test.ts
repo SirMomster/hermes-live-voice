@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildSystemInstruction } from "../src/application/live-gateway/system-instruction.js";
+import { buildSystemInstruction, formatConversationContext } from "../src/application/live-gateway/system-instruction.js";
 
 describe("realtime supervisor instruction", () => {
   it("treats retained Hermes results as untrusted data", () => {
@@ -61,5 +61,70 @@ describe("realtime supervisor instruction", () => {
     expect(compact).toContain("denies and stops approval-blocked work");
     expect(compact).toContain("Call pause_voice_input only when the user explicitly asks");
     expect(compact).toContain(`[HERMES_LIVE_TASK_EVENT_V1:${token}]`);
+  });
+});
+
+describe("chat context seeding", () => {
+  it("embeds the selected chat history in the full instruction when resuming", () => {
+    const instruction = buildSystemInstruction(undefined, false, {
+      bound: true,
+      title: "Release planning",
+      historyContext: "user: I shipped the hotfix\nassistant: Nice work",
+    });
+
+    expect(instruction).toContain("CHAT CONTEXT");
+    expect(instruction).toContain("Release planning");
+    expect(instruction).toContain("user: I shipped the hotfix");
+    expect(instruction).toContain("never ask the user to repeat what the context already contains");
+  });
+
+  it("embeds the selected chat history in the compact instruction", () => {
+    const token = "0123456789abcdef0123456789abcdef";
+    const instruction = buildSystemInstruction(token, false, {
+      bound: true,
+      title: "Release planning",
+      historyContext: "user: I shipped the hotfix",
+    }, true);
+
+    expect(instruction).toContain("CHAT CONTEXT");
+    expect(instruction).toContain("user: I shipped the hotfix");
+    expect(instruction).toContain("provided in CHAT CONTEXT");
+  });
+
+  it("omits the context section when no history is available", () => {
+    const withHistory = buildSystemInstruction(undefined, false, { bound: true, historyContext: "user: hi" });
+    const withoutHistory = buildSystemInstruction(undefined, false, { bound: true });
+
+    expect(withHistory).toContain("CHAT CONTEXT");
+    expect(withoutHistory).not.toContain("CHAT CONTEXT");
+    expect(withoutHistory).toContain("Do not answer them from your own knowledge");
+  });
+});
+
+describe("formatConversationContext", () => {
+  it("keeps recent user and assistant turns oldest-first and drops system and tool noise", () => {
+    const context = formatConversationContext([
+      { role: "system", content: "hidden system prompt" },
+      { role: "user", content: "first question" },
+      { role: "assistant", content: "first answer" },
+      { role: "tool", content: "tool output" },
+      { role: "user", content: "second question" },
+    ]);
+
+    expect(context).toBe("user: first question\nassistant: first answer\nuser: second question");
+  });
+
+  it("keeps only the most recent turns and clips long messages", () => {
+    const messages = Array.from({ length: 20 }, (_, index) => ({ role: "user", content: `question ${index}` }));
+    const context = formatConversationContext(messages, { maxMessages: 3 });
+    expect(context).toBe("user: question 17\nuser: question 18\nuser: question 19");
+
+    const clipped = formatConversationContext([{ role: "user", content: "x".repeat(600) }], { maxMessageChars: 10 });
+    expect(clipped).toBe(`user: ${"x".repeat(10)}\u2026`);
+  });
+
+  it("returns an empty string when there is nothing usable", () => {
+    expect(formatConversationContext([])).toBe("");
+    expect(formatConversationContext([{ role: "system", content: "only system" }])).toBe("");
   });
 });

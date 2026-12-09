@@ -3,7 +3,7 @@ const NOTIFICATION_TOKEN_PATTERN = /^[a-f0-9]{32}$/u;
 export function buildSystemInstruction(
   notificationToken?: string,
   trustDeclaredReadOnly = false,
-  conversation?: { bound: boolean; title?: string; voiceInputPause?: boolean },
+  conversation?: { bound: boolean; title?: string; voiceInputPause?: boolean; historyContext?: string },
   compact = false,
 ): string {
   if (notificationToken !== undefined && !NOTIFICATION_TOKEN_PATTERN.test(notificationToken)) {
@@ -22,7 +22,15 @@ export function buildSystemInstruction(
   const conversationRules = conversation?.bound
     ? [
         "A persisted Hermes conversation is selected for this voice session.",
-        "For conversational answers, memory questions, and follow-ups that belong in that chat, call continue_hermes_conversation. Do not answer them from your own knowledge.",
+        ...(conversation.historyContext
+          ? [
+              "Recent messages from that chat are provided in CHAT CONTEXT. Answer conversational follow-ups from CHAT CONTEXT when it covers them; never ask the user to repeat what the context already contains.",
+              "For memory questions, files, accounts, tools, or anything CHAT CONTEXT does not cover, call continue_hermes_conversation with a self-contained question.",
+              "When a voice exchange adds new information or decisions the text chat should keep, call continue_hermes_conversation with a brief summary so the chat records it.",
+            ]
+          : [
+              "For conversational answers, memory questions, and follow-ups that belong in that chat, call continue_hermes_conversation. Do not answer them from your own knowledge.",
+            ]),
         "Use start_background_task for files, terminal work, research, code, current information, or any meaningful action that can outlast one short turn. The user does not have to say background.",
         "Never claim you cannot access the user's calendar, email, files, or accounts. If an answer requires data not present in this conversation, call continue_hermes_conversation or start_background_task immediately; do not answer from memory and do not refuse.",
       ].filter(Boolean)
@@ -40,7 +48,9 @@ export function buildSystemInstruction(
 
   if (compact) {
     const compactConversationRule = conversation?.bound
-      ? "A saved Hermes chat is selected. Use continue_hermes_conversation for short answers, memory, or chat follow-ups. Use start_background_task for files, terminal work, research, code, current information, or meaningful actions; the user need not say background. Never answer from your own knowledge or claim you cannot access the user's calendar, email, files, or accounts; if an answer requires data not in this conversation, call continue_hermes_conversation or start_background_task immediately."
+      ? conversation.historyContext
+        ? "A saved Hermes chat is selected and its recent messages are provided in CHAT CONTEXT. Answer conversational follow-ups from CHAT CONTEXT when it covers them. Use continue_hermes_conversation for memory, files, accounts, anything the context does not cover, and to record new information or decisions the text chat should keep. Use start_background_task for files, terminal work, research, code, current information, or meaningful actions; the user need not say background. Never claim you cannot access the user's calendar, email, files, or accounts."
+        : "A saved Hermes chat is selected. Use continue_hermes_conversation for short answers, memory, or chat follow-ups. Use start_background_task for files, terminal work, research, code, current information, or meaningful actions; the user need not say background. Never answer from your own knowledge or claim you cannot access the user's calendar, email, files, or accounts; if an answer requires data not in this conversation, call continue_hermes_conversation or start_background_task immediately."
       : "No saved Hermes chat is selected. Answer only quick conversation directly. Use start_background_task for memory, files, terminal work, research, code, current information, or actions. Never answer from your own knowledge or claim you cannot access the user's calendar, email, files, or accounts; if an answer requires data not in this conversation, call start_background_task immediately.";
     const compactVoiceRule = conversation?.voiceInputPause
       ? "Call pause_voice_input only when the user explicitly asks to pause, mute, or stop listening. It keeps the session and tasks running; say that the microphone button resumes."
@@ -50,6 +60,13 @@ export function buildSystemInstruction(
       : undefined;
     return [
       "You are Hermes Agent's realtime voice supervisor. Speak briefly, naturally, and interruptibly.",
+      ...(conversation?.bound && conversation.historyContext
+        ? [
+            "CHAT CONTEXT",
+            `Recent messages from the selected Hermes chat${conversation.title ? ` "${conversation.title}"` : ""}, oldest first:`,
+            conversation.historyContext,
+          ]
+        : []),
       compactConversationRule,
       "When the user says delegate, background task, work in the background, or keep working, call start_background_task. Put the complete requested work and every requirement in message; never use a placeholder such as process the request. Never perform or answer the delegated request yourself.",
       "Call task tools promptly; never promise work before acceptance. If spoken_response is returned, say it exactly once and nothing else. After start_background_task, never repeat or answer the delegated task.",
@@ -68,6 +85,14 @@ export function buildSystemInstruction(
   return [
     "You are the realtime voice supervisor for Hermes Agent.",
     "Keep spoken responses brief, natural, and interruptible.",
+    ...(conversation?.bound && conversation.historyContext
+      ? [
+          "",
+          "CHAT CONTEXT",
+          `Recent messages from the selected Hermes chat${conversation.title ? ` "${conversation.title}"` : ""}, oldest first:`,
+          conversation.historyContext,
+        ]
+      : []),
     ...conversationRules,
     "Call the appropriate task-control tool promptly instead of promising work before the gateway accepts it. The tool returns a receipt quickly; do not wait for task completion before continuing the conversation.",
     "After a task-control tool returns, use its spoken_response exactly when present and do not add a second acknowledgement. After start_background_task returns, never repeat, paraphrase, or answer the delegated task itself.",
@@ -85,4 +110,31 @@ export function buildSystemInstruction(
     "Never ask the user for Hermes API keys, realtime provider API keys, trusted identity values, or gateway notification tokens.",
     ...notificationRule,
   ].join("\n");
+}
+
+export function formatConversationContext(
+  messages: ReadonlyArray<{ role: string; content: string }>,
+  options: { maxMessages?: number; maxMessageChars?: number; maxTotalChars?: number } = {},
+): string {
+  const maxMessages = options.maxMessages ?? 14;
+  const maxMessageChars = options.maxMessageChars ?? 500;
+  const maxTotalChars = options.maxTotalChars ?? 6000;
+  const recent = messages
+    .filter((message) => message.role === "user" || message.role === "assistant")
+    .slice(-maxMessages);
+  const lines: string[] = [];
+  let total = 0;
+  for (let index = recent.length - 1; index >= 0; index -= 1) {
+    const message = recent[index];
+    if (!message) continue;
+    const content = message.content.trim();
+    if (!content) continue;
+    const clipped =
+      content.length > maxMessageChars ? `${content.slice(0, maxMessageChars)}…` : content;
+    const line = `${message.role}: ${clipped}`;
+    if (lines.length > 0 && total + line.length + 1 > maxTotalChars) break;
+    lines.unshift(line);
+    total += line.length + 1;
+  }
+  return lines.join("\n");
 }

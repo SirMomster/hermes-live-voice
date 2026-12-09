@@ -205,6 +205,50 @@ describe("live gateway WebSocket", () => {
     expect(hermes.chatCalls).toEqual([{ sessionId: "session_tip", message: "What changed?" }]);
   });
 
+  it("seeds a resumed voice session with the selected chat's recent history", async () => {
+    const hermes = new HermesHarness();
+    hermes.sessions.set("session_original", {
+      id: "session_original",
+      title: "Release planning",
+      source: "web",
+      preview: "Plan the release",
+      lastActive: 1_784_131_200_000,
+    });
+    hermes.historyBehavior = async (sessionId) => ({
+      sessionId,
+      messages: [
+        { role: "system", content: "hidden system prompt that must not leak" },
+        { role: "user", content: "I shipped the hotfix yesterday" },
+        { role: "assistant", content: "Nice work, the release notes are updated" },
+        { role: "tool", content: "tool output noise that must not leak" },
+      ],
+    });
+    const provider = new RecordingLiveAdapter();
+    const server = await startTestServer({ config: testConfig(), hermes, provider });
+    const client = await connectClient(server.url);
+
+    send(client.socket, {
+      type: "session.start",
+      id: "resume_context",
+      protocolVersion: 4,
+      conversation: { mode: "resume", sessionId: "session_original" },
+    });
+    await expect(client.messages.wait("session.ready")).resolves.toMatchObject({
+      protocolVersion: 4,
+      conversation: { mode: "resume", sessionId: "session_original", title: "Release planning" },
+    });
+    await client.messages.wait("task.snapshot");
+
+    const instruction = provider.latest.params.systemInstruction ?? "";
+    expect(instruction).toContain("CHAT CONTEXT");
+    expect(instruction).toContain("Release planning");
+    expect(instruction).toContain("user: I shipped the hotfix yesterday");
+    expect(instruction).toContain("assistant: Nice work, the release notes are updated");
+    expect(instruction).not.toContain("hidden system prompt that must not leak");
+    expect(instruction).not.toContain("tool output noise that must not leak");
+    expect(hermes.historyCalls).toEqual(["session_original"]);
+  });
+
   it("rejects adversarial request ids without reflecting them or breaking the connection", async () => {
     const server = await startTestServer({
       config: testConfig(),

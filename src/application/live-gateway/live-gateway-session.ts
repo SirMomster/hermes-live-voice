@@ -32,7 +32,7 @@ import {
   type LiveModelAdapter,
   type LiveModelSession,
 } from "./ports/realtime-model.port.js";
-import { buildSystemInstruction } from "./system-instruction.js";
+import { buildSystemInstruction, formatConversationContext } from "./system-instruction.js";
 import { screenAndSummarizeTaskOutput } from "./task-result-safety.js";
 import {
   isTaskNotificationState,
@@ -97,6 +97,7 @@ export class LiveGatewaySession {
   private userLabel = "anonymous";
   private protocolVersion: HermesLiveProtocolVersion = 3;
   private conversation: PublicConversation = { mode: "unbound" };
+  private conversationHistoryContext = "";
   private conversationOperation: Promise<void> = Promise.resolve();
   private unsubscribeTasks?: () => void;
   private readonly pendingTaskRecords = new Map<string, TaskRecord>();
@@ -206,6 +207,12 @@ export class LiveGatewaySession {
           {
             bound: this.conversation.mode !== "unbound",
             voiceInputPause: this.protocolVersion >= 6,
+            ...(this.conversation.mode === "resume" && this.conversation.title
+              ? { title: this.conversation.title }
+              : {}),
+            ...(this.conversationHistoryContext
+              ? { historyContext: this.conversationHistoryContext }
+              : {}),
           },
           this.deps.config.realtime.provider === "local",
         ),
@@ -617,6 +624,7 @@ export class LiveGatewaySession {
 
     const history = await getSessionHistory.call(this.deps.hermes, selection.sessionId!, this.abort.signal);
     const session = await getSession.call(this.deps.hermes, history.sessionId, this.abort.signal);
+    this.conversationHistoryContext = formatConversationContext(history.messages);
     return publicConversation("resume", session);
   }
 
