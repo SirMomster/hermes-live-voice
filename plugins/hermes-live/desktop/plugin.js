@@ -3136,11 +3136,24 @@ function LVVoiceBar() {
       idleStatus ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: idleStatus }, 'status') : null,
       activeSessionId
         ? (gatewayReady
-            ? jsx(Button, {
+            ? jsx('button', {
+                type: 'button',
                 disabled: Boolean(busy),
                 title: 'Start a voice conversation in this chat.',
+                'aria-label': 'Start voice conversation',
                 onClick: startVoice,
-                children: busy === 'connect' ? 'Connecting…' : 'Start voice',
+                className: 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-(--ui-text-secondary) transition-opacity hover:opacity-70 disabled:opacity-40',
+                style: { border: '1px solid rgba(127,127,127,0.35)' },
+                children: jsx('svg', {
+                  viewBox: '0 0 24 24', width: 13, height: 13, fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                  'aria-hidden': 'true',
+                  children: [
+                    jsx('path', { d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z' }, 'cap'),
+                    jsx('path', { d: 'M19 10v1a7 7 0 0 1-14 0v-1' }, 'arc'),
+                    jsx('line', { x1: '12', x2: '12', y1: '19', y2: '22' }, 'stem'),
+                  ],
+                }, 'mic'),
               }, 'start')
             : null)
         : jsx('span', { className: 'text-(--ui-text-tertiary)', children: 'Open a saved chat to start.' }, 'no-session'),
