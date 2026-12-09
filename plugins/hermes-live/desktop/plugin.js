@@ -3116,28 +3116,36 @@ function LVVoiceBar() {
     : gatewayReady ? '#8b949e' : '#f85149';
 
   if (!connected) {
+    // Tidy idle row: dot + title, one status only when it means something,
+    // and a single action/hint — no disabled-button-plus-hint double message.
+    const idleStatus = gateway.loading ? 'checking…'
+      : gateway.error ? 'bridge unreachable'
+      : (connection === 'connecting' || connection === 'starting' || connection === 'failed')
+        ? LV_CONNECTION_LABELS[connection]
+        : '';
     const idleChildren = [
       jsx('span', { 'aria-hidden': 'true', className: 'inline-block h-2 w-2 shrink-0 rounded-full', style: { background: dot } }, 'dot'),
       jsx('span', { className: 'font-medium', children: 'Live Voice' }, 'title'),
-      jsx('span', { className: 'text-(--ui-text-tertiary)', children: gateway.loading ? 'checking…' : statusLabel }, 'status'),
-      jsx(Button, {
-        disabled: Boolean(busy) || !gatewayReady || !activeSessionId,
-        title: activeSessionId ? 'Start a voice conversation in this chat.' : 'Open a chat first.',
-        onClick: startVoice,
-        children: busy === 'connect' ? 'Connecting…' : 'Start voice',
-      }, 'start'),
+      idleStatus ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: idleStatus }, 'status') : null,
+      activeSessionId
+        ? (gatewayReady
+            ? jsx(Button, {
+                disabled: Boolean(busy),
+                title: 'Start a voice conversation in this chat.',
+                onClick: startVoice,
+                children: busy === 'connect' ? 'Connecting…' : 'Start voice',
+              }, 'start')
+            : null)
+        : jsx('span', { className: 'text-(--ui-text-tertiary)', children: 'Open a saved chat to start.' }, 'no-session'),
       notice
         ? jsxs('span', {
             role: notice.tone === 'danger' ? 'alert' : 'status',
             className: 'flex basis-full items-center gap-2 text-(--ui-text-secondary)',
             children: [
-              jsx('span', { className: 'flex-1', children: notice.text }),
-              jsx(Button, { onClick: function () { setNotice(null); }, children: 'Dismiss' }),
+              jsx('span', { className: 'flex-1', children: notice.text }, 'text'),
+              jsx(Button, { title: 'Dismiss', onClick: function () { setNotice(null); }, children: '×' }, 'dismiss'),
             ],
           }, 'notice')
-        : null,
-      !activeSessionId
-        ? jsx('span', { className: 'basis-full text-(--ui-text-tertiary)', children: 'Open a saved chat to start a voice conversation.' }, 'no-session')
         : null,
     ];
     return jsxs('div', {
@@ -3214,8 +3222,8 @@ function LVVoiceBar() {
           role: notice.tone === 'danger' ? 'alert' : 'status',
           className: 'flex basis-full items-center gap-2 text-(--ui-text-secondary)',
           children: [
-            jsx('span', { className: 'flex-1', children: notice.text }),
-            jsx(Button, { onClick: function () { setNotice(null); }, children: 'Dismiss' }),
+            jsx('span', { className: 'flex-1', children: notice.text }, 'text'),
+            jsx(Button, { title: 'Dismiss', onClick: function () { setNotice(null); }, children: '×' }, 'dismiss'),
           ],
         }, 'notice')
       : null,
