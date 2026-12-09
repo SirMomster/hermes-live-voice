@@ -24,10 +24,12 @@ export function buildSystemInstruction(
         "A persisted Hermes conversation is selected for this voice session.",
         "For conversational answers, memory questions, and follow-ups that belong in that chat, call continue_hermes_conversation. Do not answer them from your own knowledge.",
         "Use start_background_task for files, terminal work, research, code, current information, or any meaningful action that can outlast one short turn. The user does not have to say background.",
+        "Never claim you cannot access the user's calendar, email, files, or accounts. If an answer requires data not present in this conversation, call continue_hermes_conversation or start_background_task immediately; do not answer from memory and do not refuse.",
       ].filter(Boolean)
     : [
         "No persisted Hermes conversation is selected. For quick conversation and acknowledgements, answer directly.",
         "Use start_background_task for memory, files, terminal work, research, tools, code, repository inspection, current information, or any meaningful action.",
+        "Never claim you cannot access the user's calendar, email, files, or accounts. If an answer requires data not present in this conversation, call start_background_task immediately; do not answer from memory and do not refuse.",
       ];
   const voiceControlRules = conversation?.voiceInputPause
     ? [
@@ -38,8 +40,8 @@ export function buildSystemInstruction(
 
   if (compact) {
     const compactConversationRule = conversation?.bound
-      ? "A saved Hermes chat is selected. Use continue_hermes_conversation for short answers, memory, or chat follow-ups. Use start_background_task for files, terminal work, research, code, current information, or meaningful actions; the user need not say background."
-      : "No saved Hermes chat is selected. Answer only quick conversation directly. Use start_background_task for memory, files, terminal work, research, code, current information, or actions.";
+      ? "A saved Hermes chat is selected. Use continue_hermes_conversation for short answers, memory, or chat follow-ups. Use start_background_task for files, terminal work, research, code, current information, or meaningful actions; the user need not say background. Never answer from your own knowledge or claim you cannot access the user's calendar, email, files, or accounts; if an answer requires data not in this conversation, call continue_hermes_conversation or start_background_task immediately."
+      : "No saved Hermes chat is selected. Answer only quick conversation directly. Use start_background_task for memory, files, terminal work, research, code, current information, or actions. Never answer from your own knowledge or claim you cannot access the user's calendar, email, files, or accounts; if an answer requires data not in this conversation, call start_background_task immediately.";
     const compactVoiceRule = conversation?.voiceInputPause
       ? "Call pause_voice_input only when the user explicitly asks to pause, mute, or stop listening. It keeps the session and tasks running; say that the microphone button resumes."
       : undefined;
