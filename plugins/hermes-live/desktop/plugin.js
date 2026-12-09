@@ -1,7 +1,7 @@
 // Hermes Live Voice — Desktop/Webapp half (unified package: plugins/hermes-live/desktop/)
 // Bundles the shipped browser client (hermes-live-client.js) + mic worklet + a
 // composer.top voice bar. Only specifiers: @hermes/plugin-sdk, react, react/jsx-runtime.
-import { Button, COMPOSER_AREAS, host, useValue } from '@hermes/plugin-sdk';
+import { COMPOSER_AREAS, host, useValue } from '@hermes/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { jsx, jsxs } from 'react/jsx-runtime';
 
@@ -2870,6 +2870,44 @@ function LVTranscriptBubble({ bubble }) {
   });
 }
 
+// Compact circular icon-button set for the Live Voice bar (ChatGPT-style).
+const LV_ICON_BTN_CLASS = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-(--ui-text-secondary) transition-opacity hover:opacity-70 disabled:opacity-40';
+const LV_ICON_BTN_STYLE = { border: '1px solid rgba(127,127,127,0.35)' };
+
+const LV_ICON_MIC = [
+  jsx('path', { d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z' }, 'cap'),
+  jsx('path', { d: 'M19 10v1a7 7 0 0 1-14 0v-1' }, 'arc'),
+  jsx('line', { x1: '12', x2: '12', y1: '19', y2: '22' }, 'stem'),
+];
+const LV_ICON_MIC_OFF = LV_ICON_MIC.concat([
+  jsx('line', { x1: '3', y1: '3', x2: '21', y2: '21' }, 'slash'),
+]);
+const LV_ICON_STOP = [
+  jsx('rect', { x: '7', y: '7', width: '10', height: '10', rx: '1.5' }, 'stop'),
+];
+const LV_ICON_X = [
+  jsx('line', { x1: '18', y1: '6', x2: '6', y2: '18' }, 'a'),
+  jsx('line', { x1: '6', y1: '6', x2: '18', y2: '18' }, 'b'),
+];
+
+function LVIconButton(opts) {
+  return jsx('button', {
+    type: 'button',
+    disabled: Boolean(opts.disabled),
+    title: opts.title,
+    'aria-label': opts.ariaLabel,
+    onClick: opts.onClick,
+    className: LV_ICON_BTN_CLASS,
+    style: LV_ICON_BTN_STYLE,
+    children: jsx('svg', {
+      viewBox: '0 0 24 24', width: 13, height: 13, fill: 'none',
+      stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+      'aria-hidden': 'true',
+      children: opts.paths,
+    }, 'icon'),
+  }, opts.key);
+}
+
 function LVVoiceBar() {
   const activeSessionId = useValue(host.state.activeSessionId);
   const [gateway, setGateway] = useState({ loading: true });
@@ -3136,25 +3174,14 @@ function LVVoiceBar() {
       idleStatus ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: idleStatus }, 'status') : null,
       activeSessionId
         ? (gatewayReady
-            ? jsx('button', {
-                type: 'button',
-                disabled: Boolean(busy),
+            ? LVIconButton({
+                key: 'start',
                 title: 'Start a voice conversation in this chat.',
-                'aria-label': 'Start voice conversation',
+                ariaLabel: 'Start voice conversation',
+                disabled: Boolean(busy),
                 onClick: startVoice,
-                className: 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-(--ui-text-secondary) transition-opacity hover:opacity-70 disabled:opacity-40',
-                style: { border: '1px solid rgba(127,127,127,0.35)' },
-                children: jsx('svg', {
-                  viewBox: '0 0 24 24', width: 13, height: 13, fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-                  'aria-hidden': 'true',
-                  children: [
-                    jsx('path', { d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z' }, 'cap'),
-                    jsx('path', { d: 'M19 10v1a7 7 0 0 1-14 0v-1' }, 'arc'),
-                    jsx('line', { x1: '12', x2: '12', y1: '19', y2: '22' }, 'stem'),
-                  ],
-                }, 'mic'),
-              }, 'start')
+                paths: LV_ICON_MIC,
+              })
             : null)
         : jsx('span', { className: 'text-(--ui-text-tertiary)', children: 'Open a saved chat to start.' }, 'no-session'),
       notice
@@ -3215,22 +3242,32 @@ function LVVoiceBar() {
       className: 'flex shrink-0 flex-col items-end gap-1',
       children: [
         jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: '11px' }, children: statusLabel }, 'label'),
-        jsxs('div', { className: 'flex items-center gap-1', children: [
+        jsxs('div', { className: 'flex items-center gap-1.5', children: [
           micSupported
-            ? jsx(Button, {
-                disabled: Boolean(busy),
+            ? LVIconButton({
+                key: 'mic',
                 title: microphone.active ? 'Pause the microphone' : 'Start the microphone',
+                ariaLabel: microphone.active ? 'Pause microphone' : 'Start microphone',
+                disabled: Boolean(busy),
                 onClick: toggleMicrophone,
-                children: microphone.active ? 'Mute' : 'Unmute',
-              }, 'mic')
+                paths: microphone.active ? LV_ICON_MIC : LV_ICON_MIC_OFF,
+              })
             : null,
-          jsx(Button, { title: 'Interrupt the assistant speech.', onClick: interruptSpeech, children: 'Interrupt' }, 'interrupt'),
-          jsx(Button, {
+          LVIconButton({
+            key: 'interrupt',
+            title: 'Interrupt the assistant speech.',
+            ariaLabel: 'Interrupt assistant speech',
+            onClick: interruptSpeech,
+            paths: LV_ICON_STOP,
+          }),
+          LVIconButton({
+            key: 'end',
+            title: busy === 'disconnect' ? 'Ending…' : 'End voice; background tasks keep running.',
+            ariaLabel: 'End voice session',
             disabled: busy === 'disconnect',
-            title: 'End voice; background tasks keep running.',
             onClick: endVoice,
-            children: busy === 'disconnect' ? 'Ending…' : 'End',
-          }, 'end'),
+            paths: LV_ICON_X,
+          }),
         ] }, 'buttons'),
       ],
     }, 'controls'),
