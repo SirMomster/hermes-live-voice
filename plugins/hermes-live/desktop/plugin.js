@@ -2889,6 +2889,13 @@ function LVVoiceBar() {
   const bubbleIdRef = useRef(0);
   const transcriptScrollRef = useRef(null);
 
+  // Status messages time out on their own: neutral fades quickly, errors linger.
+  useEffect(function () {
+    if (!notice) return undefined;
+    const timer = setTimeout(function () { setNotice(null); }, notice.tone === 'danger' ? 15000 : 6000);
+    return function () { clearTimeout(timer); };
+  }, [notice]);
+
   const refreshStatus = useCallback(function () {
     fetch(LV_STATUS_URL, { headers: { Accept: 'application/json' } })
       .then(function (response) { return response.json(); })
@@ -3138,13 +3145,10 @@ function LVVoiceBar() {
             : null)
         : jsx('span', { className: 'text-(--ui-text-tertiary)', children: 'Open a saved chat to start.' }, 'no-session'),
       notice
-        ? jsxs('span', {
+        ? jsx('span', {
             role: notice.tone === 'danger' ? 'alert' : 'status',
-            className: 'flex basis-full items-center gap-2 text-(--ui-text-secondary)',
-            children: [
-              jsx('span', { className: 'flex-1', children: notice.text }, 'text'),
-              jsx(Button, { title: 'Dismiss', onClick: function () { setNotice(null); }, children: '×' }, 'dismiss'),
-            ],
+            className: 'basis-full text-(--ui-text-secondary)',
+            children: notice.text,
           }, 'notice')
         : null,
     ];
@@ -3218,13 +3222,10 @@ function LVVoiceBar() {
       ],
     }, 'controls'),
     notice
-      ? jsxs('span', {
+      ? jsx('span', {
           role: notice.tone === 'danger' ? 'alert' : 'status',
-          className: 'flex basis-full items-center gap-2 text-(--ui-text-secondary)',
-          children: [
-            jsx('span', { className: 'flex-1', children: notice.text }, 'text'),
-            jsx(Button, { title: 'Dismiss', onClick: function () { setNotice(null); }, children: '×' }, 'dismiss'),
-          ],
+          className: 'basis-full text-(--ui-text-secondary)',
+          children: notice.text,
         }, 'notice')
       : null,
   ];
