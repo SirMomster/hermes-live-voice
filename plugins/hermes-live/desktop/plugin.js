@@ -2789,6 +2789,8 @@ const LV_LIVE_CSS = [
   '.lv-orb-thinking-spin { animation: lv-spin 2.4s linear infinite; }',
   '.lv-ring { position: absolute; inset: 0; border-radius: 9999px; border: 2px solid rgba(125, 211, 252, 0.6); animation: lv-ring 1.9s ease-out infinite; pointer-events: none; }',
   '.lv-caret::after { content: "\\258D"; margin-left: 1px; animation: lv-caret 1s step-end infinite; }',
+  '@keyframes lv-task-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }',
+  '.lv-task-dot { animation: lv-task-pulse 1.6s ease-in-out infinite; }',
 ].join('\n');
 
 const LV_ORB_GRADIENT = 'radial-gradient(circle at 35% 30%, #7dd3fc 0%, #6366f1 55%, #312e81 100%)';
@@ -2908,6 +2910,30 @@ function LVIconButton(opts) {
   }, opts.key);
 }
 
+// Compact chip for one running background task; rendered while the task is active.
+const LV_TASK_STATE_LABELS = { accepted: 'Queued', queued: 'Queued', running: 'Running', stopping: 'Stopping' };
+
+function LVTaskChip({ task }) {
+  const progress = task.progress || {};
+  const detail = progress.percent != null ? progress.percent + '%'
+    : progress.message || progress.stage || LV_TASK_STATE_LABELS[task.state] || '';
+  const label = task.title || 'Background task';
+  return jsx('span', {
+    className: 'inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-(--ui-text-secondary)',
+    style: { background: 'rgba(127, 127, 127, 0.12)', fontSize: '11px', maxWidth: '16rem' },
+    title: label + (detail ? ' — ' + detail : ''),
+    children: [
+      jsx('span', {
+        'aria-hidden': 'true',
+        className: 'lv-task-dot inline-block h-1.5 w-1.5 shrink-0 rounded-full',
+        style: { background: task.state === 'stopping' ? '#d29922' : '#3fb950' },
+      }, 'dot'),
+      jsx('span', { className: 'truncate', children: label }, 'label'),
+      detail ? jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', children: detail }, 'detail') : null,
+    ].filter(Boolean),
+  }, 'task-chip');
+}
+
 function LVVoiceBar() {
   const activeSessionId = useValue(host.state.activeSessionId);
   const [gateway, setGateway] = useState({ loading: true });
@@ -2966,7 +2992,7 @@ function LVVoiceBar() {
       const bubble = { id: bubbleIdRef.current, speaker: speaker, text: text };
       setBubbles(function (prev) {
         const next = prev.concat([bubble]);
-        return next.length > 30 ? next.slice(next.length - 30) : next;
+        return next.length > 5 ? next.slice(next.length - 5) : next;
       });
     }
 
@@ -3201,7 +3227,8 @@ function LVVoiceBar() {
   }
 
   const transcriptChildren = [];
-  bubbles.forEach(function (bubble) {
+  // Keep only the five most recent bubbles (the cap is also applied on commit).
+  bubbles.slice(-5).forEach(function (bubble) {
     transcriptChildren.push(jsx(LVTranscriptBubble, { bubble: bubble }, bubble.id));
   });
   if (partial) {
@@ -3228,6 +3255,7 @@ function LVVoiceBar() {
     }, 'hint'));
   }
 
+  const activeTasks = Array.isArray(snapshot.activeTasks) ? snapshot.activeTasks : [];
   const liveChildren = [
     jsx('style', { children: LV_LIVE_CSS }, 'css'),
     jsx(LVVoiceOrb, { state: orbState }, 'orb'),
@@ -3277,6 +3305,24 @@ function LVVoiceBar() {
           className: 'basis-full text-(--ui-text-secondary)',
           children: notice.text,
         }, 'notice')
+      : null,
+    activeTasks.length > 0
+      ? jsxs('div', {
+          'aria-label': 'Running background tasks',
+          className: 'basis-full flex flex-wrap items-center gap-1',
+          children: [
+            ...activeTasks.slice(0, 3).map(function (task, index) {
+              return jsx(LVTaskChip, { task: task }, task.taskId || ('task-' + index));
+            }),
+            activeTasks.length > 3
+              ? jsx('span', {
+                  className: 'text-(--ui-text-tertiary)',
+                  style: { fontSize: '11px' },
+                  children: '+' + (activeTasks.length - 3) + ' more',
+                }, 'more')
+              : null,
+          ].filter(Boolean),
+        }, 'tasks')
       : null,
   ];
 
