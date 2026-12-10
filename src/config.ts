@@ -77,6 +77,10 @@ const EnvSchema = z.object({
   HERMES_LIVE_TASK_STATE_FILE: TaskStateFileSchema.default(
     join(homedir(), ".hermes", "hermes-live", "tasks-v1.json"),
   ),
+  HERMES_LIVE_TRANSCRIPT_DIR: z.string().trim().min(1).max(MAX_STATE_FILE_PATH_CHARS).refine(
+    (value) => isAbsolute(value) && value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value),
+    { message: "HERMES_LIVE_TRANSCRIPT_DIR must be a bounded absolute path." },
+  ).default(join(homedir(), ".hermes", "hermes-live", "transcripts")),
   HERMES_LIVE_MAX_CONCURRENT_TASKS: z.coerce.number().int().min(1).max(16).default(3),
   HERMES_LIVE_TRUST_DECLARED_READ_ONLY: z.string().optional(),
   HERMES_LIVE_MAX_QUEUED_TASKS: z.coerce.number().int().min(0).max(512).default(32),
@@ -150,6 +154,7 @@ export interface AppConfig {
     maxAudioBytes: number;
     maxTextChars: number;
     providerReadyTimeoutMs: number;
+    transcriptDir: string;
   };
   hermes: {
     baseUrl: string;
@@ -233,6 +238,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       maxAudioBytes: parsed.HERMES_LIVE_MAX_AUDIO_BYTES,
       maxTextChars: parsed.HERMES_LIVE_MAX_TEXT_CHARS,
       providerReadyTimeoutMs: parsed.HERMES_LIVE_PROVIDER_READY_TIMEOUT_MS,
+      transcriptDir: parsed.HERMES_LIVE_TRANSCRIPT_DIR,
     },
     hermes: {
       baseUrl: withoutTrailingSlash(parsed.HERMES_BASE_URL),

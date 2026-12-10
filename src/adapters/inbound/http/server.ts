@@ -14,6 +14,11 @@ import {
 import type { HermesRunsPort } from "../../../application/live-gateway/ports/hermes-runs.port.js";
 import type { TaskSupervisorPort } from "../../../application/live-gateway/ports/task-supervisor.port.js";
 import { LiveGatewaySession } from "../../../application/live-gateway/live-gateway-session.js";
+import {
+  listTranscripts,
+  readTranscript,
+  readTranscriptMarkdown,
+} from "../../../application/live-gateway/transcript-recorder.js";
 import { TaskSupervisor } from "../../../application/task-supervisor/task-supervisor.js";
 import type { LiveModelAdapter } from "../../../application/live-gateway/ports/realtime-model.port.js";
 import { HermesClient } from "../../outbound/hermes/hermes-runs.client.js";
@@ -538,6 +543,41 @@ async function handleHttp(
     methodNotAllowed(req, res, "GET, HEAD, POST");
     return;
   }
+  if (url.pathname === "/v1/transcripts" || url.pathname.startsWith("/v1/transcripts/")) {
+    if (!isGetOrHead(req)) {
+      methodNotAllowed(req, res, "GET, HEAD");
+      return;
+    }
+    const transcriptDir = options.config.server.transcriptDir;
+    if (url.pathname === "/v1/transcripts") {
+      const limit = boundedQueryInteger(url, "limit", 20, 1, 100);
+      if (limit === undefined) {
+        json(req, res, 400, { status: "invalid_request", error: "Transcript limit is invalid." });
+        return;
+      }
+      const transcripts = await listTranscripts(transcriptDir, limit);
+      json(req, res, 200, { object: "list", transcripts });
+      return;
+    }
+    const file = decodeURIComponent(url.pathname.slice("/v1/transcripts/".length));
+    if (url.searchParams.get("format") === "md") {
+      const markdown = await readTranscriptMarkdown(transcriptDir, file);
+      if (markdown === undefined) {
+        json(req, res, 404, { status: "not_found" });
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" });
+      res.end(markdown);
+      return;
+    }
+    const transcript = await readTranscript(transcriptDir, file);
+    if (transcript === undefined) {
+      json(req, res, 404, { status: "not_found" });
+      return;
+    }
+    json(req, res, 200, { object: "hermes_live.transcript", ...transcript });
+    return;
+  }
   json(req, res, 404, { status: "not_found" });
 }
 
@@ -551,7 +591,8 @@ function isAuthorized(req: IncomingMessage, config: AppConfig, url: URL, options
 }
 
 function requiresHttpAuth(pathname: string): boolean {
-  return pathname === "/ready" || pathname === "/v1/capabilities" || pathname === "/v1/conversations";
+  return pathname === "/ready" || pathname === "/v1/capabilities" || pathname === "/v1/conversations" ||
+    pathname === "/v1/transcripts" || pathname.startsWith("/v1/transcripts/");
 }
 
 function isWebSocketOriginAllowed(req: IncomingMessage, config: AppConfig): boolean {

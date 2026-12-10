@@ -33,6 +33,7 @@ import {
   type LiveModelSession,
 } from "./ports/realtime-model.port.js";
 import { buildSystemInstruction, formatConversationContext } from "./system-instruction.js";
+import { TranscriptRecorder } from "./transcript-recorder.js";
 import { screenAndSummarizeTaskOutput } from "./task-result-safety.js";
 import {
   isTaskNotificationState,
@@ -122,11 +123,18 @@ export class LiveGatewaySession {
   private activeProviderToolOperations = 0;
   private pendingProviderToolCalls = 0;
   private cachedProviderToolResponseBytes = 0;
+  private readonly transcripts: TranscriptRecorder;
 
   constructor(
     private readonly client: ClientConnectionPort,
     private readonly deps: LiveGatewaySessionDeps,
-  ) {}
+  ) {
+    this.transcripts = new TranscriptRecorder({
+      dir: deps.config.server.transcriptDir,
+      sessionId: this.id,
+      logger: deps.logger,
+    });
+  }
 
   bind(): void {
     this.client.onMessage((frame) => this.enqueueClientFrame(frame));
@@ -182,6 +190,11 @@ export class LiveGatewaySession {
       const capabilities = await this.deps.hermes.assertRunsSupported(this.abort.signal);
       if (this.protocolVersion >= 4) {
         this.conversation = await this.resolveConversation(message.conversation ?? { mode: "unbound" });
+        this.transcripts.bindConversation(
+          this.conversation.mode,
+          this.conversation.sessionId,
+          this.conversation.title,
+        );
       }
       startupPhase = "realtime";
       const providerEvents: LiveModelEvent[] = [];
@@ -1059,6 +1072,11 @@ export class LiveGatewaySession {
       if (!event.text || event.text.length > MAX_PROVIDER_TRANSCRIPT_CHARS) {
         throw new Error("Realtime provider transcript is empty or exceeds its limit.");
       }
+      this.transcripts.record({
+        ...(event.speaker ? { speaker: event.speaker } : {}),
+        text: event.text,
+        ...(event.final === undefined ? {} : { final: event.final }),
+      });
       if ((event.speaker ?? "assistant") === "user") {
         if (event.final) {
           this.userSpeaking = false;
@@ -1479,6 +1497,12 @@ export class LiveGatewaySession {
   }
 
   private async performClose(): Promise<void> {
+    await this.transcripts.close().catch((error: unknown) => {
+      this.deps.logger.warn("transcript final flush failed", {
+        sessionId: this.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
     this.unsubscribeTasks?.();
     this.unsubscribeTasks = undefined;
     this.pendingTaskRecords.clear();
