@@ -4,6 +4,7 @@
   const PLUGIN_NAME = "hermes-live";
   const STATUS_ENDPOINT = "/api/plugins/hermes-live/status";
   const LIVE_ENDPOINT = "/api/plugins/hermes-live/live";
+  const TRANSCRIPTS_ENDPOINT = "/api/plugins/hermes-live/transcripts";
   const MAX_VISIBLE_RECENT_TASKS = 16;
   const MAX_VISIBLE_UNREAD_TASKS = 2_048;
   const MAX_TRANSCRIPT_BUBBLES = 100;
@@ -68,6 +69,17 @@
     return String(value || "")
       .replace(/[._-]+/g, " ")
       .replace(/\b\w/g, function (letter) { return letter.toUpperCase(); });
+  }
+
+  function transcriptTime(mtimeMs) {
+    if (!mtimeMs) return "Voice session";
+    try {
+      return new Date(mtimeMs).toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      });
+    } catch (error) {
+      return "Voice session";
+    }
   }
 
   function taskStatePresentation(state) {
@@ -414,6 +426,56 @@
     }, bubble.text);
   }
 
+  // Renders one persisted voice transcript: session header plus turns.
+  function LVTranscriptView(props) {
+    const SDK = window.__HERMES_PLUGIN_SDK__;
+    const h = SDK.React.createElement;
+    const transcript = props.transcript || {};
+    const session = transcript.session || {};
+    const turns = Array.isArray(transcript.turns) ? transcript.turns : [];
+    const started = session.startedAt
+      ? new Date(session.startedAt).toLocaleString()
+      : "";
+    const mode = session.mode === "resume" ? "resumed session"
+      : session.mode === "new" ? "standalone session" : "voice session";
+    return h("div", null,
+      h("div", {
+        style: {
+          display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap",
+          fontSize: "0.75rem", opacity: 0.75, marginBottom: "0.5rem",
+        },
+      },
+        h("span", null, mode),
+        started ? h("span", null, "\u00b7 " + started) : null,
+        session.chatId
+          ? h("a", {
+              href: "/chat?resume=" + encodeURIComponent(session.chatId),
+              style: { color: "var(--text-secondary)" },
+            }, "open in chat")
+          : null,
+      ),
+      h("div", {
+        style: {
+          display: "flex", flexDirection: "column", gap: "0.5rem",
+          maxHeight: "30vh", overflowY: "auto",
+        },
+      },
+        turns.map(function (turn, index) {
+          return h(LVTranscriptBubble, {
+            key: (turn.at || "") + "-" + index,
+            bubble: {
+              speaker: turn.role === "user" ? "user" : "assistant",
+              text: turn.text || "",
+            },
+          });
+        }),
+        turns.length === 0
+          ? h("p", { style: { opacity: 0.7, fontSize: "0.8rem" } }, "No turns recorded.")
+          : null,
+      ),
+    );
+  }
+
   // Circular icon buttons for the voice controls (ChatGPT-style).
   const LV_ICON_BTN_STYLE = {
     display: "inline-flex", alignItems: "center", justifyContent: "center",
@@ -495,6 +557,8 @@
     const [bubbles, setBubbles] = useState([]);
     const [partial, setPartial] = useState(null);
     const [responseActive, setResponseActive] = useState(false);
+    const [transcripts, setTranscripts] = useState(null);
+    const [openTranscript, setOpenTranscript] = useState(null);
 
     const clientRef = useRef(null);
     const audioRef = useRef(null);
@@ -531,6 +595,55 @@
         window.clearInterval(interval);
       };
     }, [refreshStatus]);
+
+    const loadTranscripts = useCallback(function () {
+      return SDK.fetchJSON(TRANSCRIPTS_ENDPOINT + "?limit=12")
+        .then(function (value) {
+          setTranscripts({
+            entries: value && Array.isArray(value.transcripts) ? value.transcripts : [],
+            error: value && value.error ? String(value.error) : "",
+          });
+        })
+        .catch(function () {
+          setTranscripts({ entries: [], error: "transcripts_unavailable" });
+        });
+    }, [SDK]);
+
+    function openTranscriptFile(file) {
+      setOpenTranscript({ file: file, loading: true });
+      SDK.fetchJSON(TRANSCRIPTS_ENDPOINT + "/" + encodeURIComponent(file))
+        .then(function (value) {
+          if (value && value.transcript) {
+            setOpenTranscript({ file: file, loading: false, transcript: value.transcript });
+          } else {
+            setOpenTranscript({
+              file: file,
+              loading: false,
+              error: (value && value.error) || "transcript_unavailable",
+            });
+          }
+        })
+        .catch(function () {
+          setOpenTranscript({ file: file, loading: false, error: "transcript_unavailable" });
+        });
+    }
+
+    // Load the list when the page opens, and again each time a voice
+    // session ends so the newest persisted transcript shows up at once.
+    useEffect(function () {
+      loadTranscripts();
+    }, [loadTranscripts]);
+
+    const prevConnectionRef = useRef(null);
+    useEffect(function () {
+      const current = snapshot.connection;
+      const previous = prevConnectionRef.current;
+      prevConnectionRef.current = current;
+      if (previous === "ready" && current !== "ready") {
+        setOpenTranscript(null);
+        loadTranscripts();
+      }
+    }, [snapshot.connection, loadTranscripts]);
 
     // Keep the newest transcript line in view while the conversation streams.
     useEffect(function () {
@@ -1109,6 +1222,75 @@
               inboxItems.map(TaskCard),
             ),
           ) : null,
+          h("details", {
+            style: { marginTop: "1rem" },
+            "data-voice-transcripts": true,
+            onToggle: function (event) {
+              if (event.currentTarget.open && !transcripts) loadTranscripts();
+            },
+          },
+            h("summary", { style: { cursor: "pointer" } },
+              "Voice transcripts" +
+                (transcripts && transcripts.entries.length
+                  ? " \u00b7 " + transcripts.entries.length : ""),
+            ),
+            h("div", { style: { marginTop: "0.75rem", display: "grid", gap: "0.5rem" } },
+              h("div", { style: { display: "flex", justifyContent: "flex-end" } },
+                h(ControlButton, {
+                  onClick: loadTranscripts,
+                  ariaLabel: "Refresh transcripts",
+                }, "Refresh"),
+              ),
+              transcripts === null
+                ? h("p", { role: "status", style: { opacity: 0.7, fontSize: "0.85rem" } }, "Loading\u2026")
+                : transcripts.entries.length === 0
+                  ? h("p", { style: { opacity: 0.7, fontSize: "0.85rem" } },
+                      transcripts.error
+                        ? "Transcripts are not available right now."
+                        : "No persisted voice sessions yet.")
+                  : transcripts.entries.map(function (entry) {
+                      const open = openTranscript && openTranscript.file === entry.file;
+                      return h("div", {
+                        key: entry.file,
+                        style: {
+                          border: "1px solid rgba(127,127,127,0.25)",
+                          borderRadius: "10px", padding: "0.5rem 0.75rem",
+                        },
+                      },
+                        h("button", {
+                          type: "button",
+                          "aria-expanded": open,
+                          onClick: function () {
+                            if (open) setOpenTranscript(null);
+                            else openTranscriptFile(entry.file);
+                          },
+                          style: {
+                            background: "none", border: "none", cursor: "pointer",
+                            padding: 0, width: "100%", textAlign: "left",
+                            color: "inherit", font: "inherit",
+                          },
+                        },
+                          h("strong", { style: { fontSize: "0.85rem" } }, transcriptTime(entry.mtimeMs)),
+                          h("span", {
+                            style: {
+                              marginLeft: "0.5rem", opacity: 0.6, fontSize: "0.75rem",
+                              overflowWrap: "anywhere",
+                            },
+                          }, entry.sessionId),
+                        ),
+                        open
+                          ? h("div", { style: { marginTop: "0.5rem" } },
+                              openTranscript.loading
+                                ? h("p", { role: "status", style: { opacity: 0.7, fontSize: "0.8rem" } }, "Loading transcript\u2026")
+                                : openTranscript.error
+                                  ? h("p", { style: { opacity: 0.7, fontSize: "0.8rem" } }, "This transcript could not be loaded.")
+                                  : h(LVTranscriptView, { transcript: openTranscript.transcript }),
+                            )
+                          : null,
+                      );
+                    }),
+            ),
+          ),
           notice ? h("div", {
             role: notice.tone === "danger" ? "alert" : "status",
             style: {

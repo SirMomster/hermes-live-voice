@@ -12,14 +12,15 @@ import importlib
 import json
 import logging
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 
 log = logging.getLogger(__name__)
@@ -337,6 +338,94 @@ def _empty_status(*, configured: bool, error: str) -> dict[str, Any]:
     }
 
 
+TRANSCRIPT_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+@router.get("/transcripts")
+async def list_transcripts(
+    limit: int = Query(default=12, ge=1, le=100),
+) -> dict[str, Any]:
+    """Proxy the gateway transcript listing for the dashboard."""
+
+    try:
+        gateway_url = _gateway_url()
+        token = _gateway_token()
+    except GatewayConfigurationError:
+        return {"configured": False, "error": "invalid_gateway_configuration", "transcripts": []}
+
+    authenticated_headers = {"Authorization": f"Bearer {token}"} if token else None
+    timeout = httpx.Timeout(
+        STATUS_TIMEOUT_SECONDS,
+        connect=min(1.5, STATUS_TIMEOUT_SECONDS),
+    )
+    limits = httpx.Limits(max_connections=3, max_keepalive_connections=0)
+
+    async with httpx.AsyncClient(
+        follow_redirects=False,
+        timeout=timeout,
+        limits=limits,
+        trust_env=False,
+        headers={"Accept": "application/json"},
+    ) as client:
+        probe = await _fetch_json(
+            client,
+            f"{gateway_url}/v1/transcripts?limit={limit}",
+            authenticated_headers,
+        )
+
+    if probe.status in {401, 403}:
+        return {"configured": True, "error": "gateway_auth_failed", "transcripts": []}
+    if not probe.ok or not isinstance(probe.body, dict):
+        return {"configured": True, "error": "transcripts_unavailable", "transcripts": []}
+    transcripts = probe.body.get("transcripts")
+    return {
+        "configured": True,
+        "transcripts": transcripts if isinstance(transcripts, list) else [],
+    }
+
+
+@router.get("/transcripts/{file_name}")
+async def get_transcript(file_name: str) -> dict[str, Any]:
+    """Proxy one persisted voice transcript (JSON turns) for the dashboard."""
+
+    if not TRANSCRIPT_FILE_RE.fullmatch(file_name) or ".." in file_name:
+        return {"configured": False, "error": "invalid_transcript_file"}
+
+    try:
+        gateway_url = _gateway_url()
+        token = _gateway_token()
+    except GatewayConfigurationError:
+        return {"configured": False, "error": "invalid_gateway_configuration"}
+
+    authenticated_headers = {"Authorization": f"Bearer {token}"} if token else None
+    timeout = httpx.Timeout(
+        STATUS_TIMEOUT_SECONDS,
+        connect=min(1.5, STATUS_TIMEOUT_SECONDS),
+    )
+    limits = httpx.Limits(max_connections=3, max_keepalive_connections=0)
+
+    async with httpx.AsyncClient(
+        follow_redirects=False,
+        timeout=timeout,
+        limits=limits,
+        trust_env=False,
+        headers={"Accept": "application/json"},
+    ) as client:
+        probe = await _fetch_json(
+            client,
+            f"{gateway_url}/v1/transcripts/{quote(file_name, safe='')}",
+            authenticated_headers,
+        )
+
+    if probe.status in {401, 403}:
+        return {"configured": True, "error": "gateway_auth_failed"}
+    if probe.status == 404:
+        return {"configured": True, "error": "transcript_not_found"}
+    if not probe.ok or not isinstance(probe.body, dict):
+        return {"configured": True, "error": "transcript_unavailable"}
+    return {"configured": True, "transcript": probe.body}
+
+
 async def _fetch_json(
     client: httpx.AsyncClient,
     url: str,
@@ -586,7 +675,13 @@ def _dashboard_ws_rejection_code(ws: WebSocket) -> int | None:
         return 4403
 
     try:
-        if not bool(auth_ok(ws)):
+        # The plugin's /live socket borrows the gateway ticket binding: the
+        # Webapp's socket-ticket endpoint only mints for sockets in
+        # SOCKET_TICKETS (gateway/host-terminal/relay), and a ticket named for
+        # a socket opens only that socket. Presenting socket="gateway" lets a
+        # browser-minted gateway ticket pass _ws_auth_reason's binding check;
+        # the route relays to the gateway anyway, so the binding is honest.
+        if not bool(auth_ok(ws, socket="gateway")):
             return 4401
         if not bool(request_is_allowed(ws)):
             return 4403
