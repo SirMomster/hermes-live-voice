@@ -71,10 +71,11 @@
       .replace(/\b\w/g, function (letter) { return letter.toUpperCase(); });
   }
 
-  function transcriptTime(mtimeMs) {
-    if (!mtimeMs) return "Voice session";
+  function transcriptTime(entry) {
+    const value = entry && (entry.startedAt || entry.mtimeMs);
+    if (!value) return "Voice session";
     try {
-      return new Date(mtimeMs).toLocaleString(undefined, {
+      return new Date(value).toLocaleString(undefined, {
         month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
       });
     } catch (error) {
@@ -1270,13 +1271,20 @@
                             color: "inherit", font: "inherit",
                           },
                         },
-                          h("strong", { style: { fontSize: "0.85rem" } }, transcriptTime(entry.mtimeMs)),
+                          h("strong", { style: { fontSize: "0.85rem" } }, transcriptTime(entry)),
                           h("span", {
                             style: {
                               marginLeft: "0.5rem", opacity: 0.6, fontSize: "0.75rem",
                               overflowWrap: "anywhere",
                             },
                           }, entry.sessionId),
+                          entry.turns
+                            ? h("span", {
+                                style: {
+                                  marginLeft: "0.5rem", opacity: 0.6, fontSize: "0.75rem",
+                                },
+                              }, "\u00b7 " + entry.turns + (entry.turns === 1 ? " turn" : " turns"))
+                            : null,
                         ),
                         open
                           ? h("div", { style: { marginTop: "0.5rem" } },
