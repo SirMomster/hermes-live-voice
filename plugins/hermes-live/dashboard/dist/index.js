@@ -1223,25 +1223,26 @@
               inboxItems.map(TaskCard),
             ),
           ) : null,
-          h("details", {
-            style: { marginTop: "1rem" },
+          h("section", {
+            style: { marginTop: "1.25rem" },
             "data-voice-transcripts": true,
-            onToggle: function (event) {
-              if (event.currentTarget.open && !transcripts) loadTranscripts();
-            },
           },
-            h("summary", { style: { cursor: "pointer" } },
+            h("div", {
+              style: {
+                display: "flex", alignItems: "center", gap: "0.5rem",
+                marginBottom: "0.5rem",
+              },
+            },
               "Voice transcripts" +
                 (transcripts && transcripts.entries.length
                   ? " \u00b7 " + transcripts.entries.length : ""),
+              h("span", { style: { flex: 1 } }),
+              h(ControlButton, {
+                onClick: loadTranscripts,
+                ariaLabel: "Refresh transcripts",
+              }, "Refresh"),
             ),
-            h("div", { style: { marginTop: "0.75rem", display: "grid", gap: "0.5rem" } },
-              h("div", { style: { display: "flex", justifyContent: "flex-end" } },
-                h(ControlButton, {
-                  onClick: loadTranscripts,
-                  ariaLabel: "Refresh transcripts",
-                }, "Refresh"),
-              ),
+            h("div", { style: { display: "grid", gap: "0.5rem", maxHeight: "45vh", overflow: "auto" } },
               transcripts === null
                 ? h("p", { role: "status", style: { opacity: 0.7, fontSize: "0.85rem" } }, "Loading\u2026")
                 : transcripts.entries.length === 0
