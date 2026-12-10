@@ -6,6 +6,7 @@
   const LIVE_ENDPOINT = "/api/plugins/hermes-live/live";
   const MAX_VISIBLE_RECENT_TASKS = 16;
   const MAX_VISIBLE_UNREAD_TASKS = 2_048;
+  const MAX_TRANSCRIPT_BUBBLES = 100;
   const ACTIVE_TASK_STATES = new Set([
     "accepted",
     "queued",
@@ -61,18 +62,6 @@
       message.replace(/([?&](?:token|ticket)=)[^&\s)]+/gi, "$1[redacted]"),
       320,
     );
-  }
-
-  // Hermes documents /chat?resume=<id> as its native conversation route.
-  // Never infer the selected conversation from private React state or DOM.
-  function selectedChat() {
-    const url = new URL(window.location.href);
-    const sessionId = url.searchParams.get("resume");
-    return {
-      active: /(?:^|\/)chat\/?$/.test(url.pathname),
-      sessionId: sessionId && /^[A-Za-z0-9_.:-]{1,256}$/.test(sessionId) ? sessionId : null,
-      key: url.pathname + url.search,
-    };
   }
 
   function titleCase(value) {
@@ -301,7 +290,7 @@
             ? "Checking gateway\u2026"
             : !gatewayReady
               ? "Gateway not ready"
-              : "Connect",
+              : "Start voice",
     };
   }
 
@@ -315,7 +304,158 @@
     }, props.children);
   }
 
-  function LiveVoiceControls() {
+  // ── Live Voice visual language: ChatGPT-Live-style orb + transcript ──
+
+  const LV_LIVE_CSS = [
+    '@keyframes lv-breathe { 0%, 100% { transform: scale(1); filter: brightness(1); } 50% { transform: scale(1.06); filter: brightness(1.3); } }',
+    '@keyframes lv-ring { 0% { transform: scale(1); opacity: 0.5; } 100% { transform: scale(2.05); opacity: 0; } }',
+    '@keyframes lv-spin { to { transform: rotate(360deg); } }',
+    '@keyframes lv-caret { 0%, 45% { opacity: 1; } 50%, 95% { opacity: 0; } }',
+    '.lv-orb-listening { animation: lv-breathe 2.6s ease-in-out infinite; }',
+    '.lv-orb-speaking { animation: lv-breathe 1.1s ease-in-out infinite; }',
+    '.lv-orb-thinking-spin { animation: lv-spin 2.4s linear infinite; }',
+    '.lv-ring { position: absolute; inset: 0; border-radius: 9999px; border: 2px solid rgba(125, 211, 252, 0.6); animation: lv-ring 1.9s ease-out infinite; pointer-events: none; }',
+    '.lv-caret::after { content: "\\258D"; margin-left: 1px; animation: lv-caret 1s step-end infinite; }',
+  ].join('\n');
+
+  const LV_ORB_GRADIENT = 'radial-gradient(circle at 35% 30%, #7dd3fc 0%, #6366f1 55%, #312e81 100%)';
+
+  function injectLiveStyles() {
+    if (document.getElementById("hermes-live-voice-styles")) return;
+    const style = document.createElement("style");
+    style.id = "hermes-live-voice-styles";
+    style.textContent = LV_LIVE_CSS;
+    document.head.appendChild(style);
+  }
+
+  function LVVoiceOrb(props) {
+    const SDK = window.__HERMES_PLUGIN_SDK__;
+    const h = SDK.React.createElement;
+    const state = props.state || "off";
+    const size = props.size || 52;
+    const live = state === "listening" || state === "speaking";
+    const orbClass = state === "listening" ? "lv-orb-listening"
+      : state === "speaking" ? "lv-orb-speaking" : "";
+    const children = [];
+    if (live) {
+      children.push(h("span", { className: "lv-ring", "aria-hidden": "true" }, "ring1"));
+      if (state === "speaking") {
+        children.push(h("span", {
+          className: "lv-ring",
+          style: { animationDelay: "0.65s" },
+          "aria-hidden": "true",
+        }, "ring2"));
+      }
+    }
+    children.push(h("div", {
+      className: orbClass,
+      style: {
+        position: "absolute", inset: 0, overflow: "hidden",
+        borderRadius: "9999px",
+        background: LV_ORB_GRADIENT,
+        opacity: state === "off" ? 0.35 : 1,
+        filter: state === "off" ? "saturate(0.4)" : undefined,
+        boxShadow: live ? "0 0 18px rgba(99, 102, 241, 0.55)" : "0 0 10px rgba(99, 102, 241, 0.25)",
+      },
+      "aria-hidden": "true",
+    }, [
+      state === "thinking"
+        ? h("div", {
+            className: "lv-orb-thinking-spin",
+            style: {
+              position: "absolute", inset: "-25%",
+              background: "conic-gradient(from 0deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.35) 25%, rgba(255,255,255,0) 50%)",
+            },
+          }, "spin")
+        : null,
+      h("div", {
+        style: {
+          position: "absolute", borderRadius: "9999px",
+          left: "18%", top: "12%", width: "26%", height: "20%",
+          background: "rgba(255,255,255,0.55)", filter: "blur(3px)",
+        },
+      }, "shine"),
+    ]));
+    return h("div", {
+      style: { position: "relative", flexShrink: 0, width: size, height: size },
+      role: "img",
+      "aria-label": "Voice " + state,
+    }, children);
+  }
+
+  function LVTranscriptBubble(props) {
+    const SDK = window.__HERMES_PLUGIN_SDK__;
+    const h = SDK.React.createElement;
+    const bubble = props.bubble;
+    const isUser = bubble.speaker === "user";
+    const isSystem = bubble.speaker === "system";
+    if (isSystem) {
+      return h("div", {
+        style: {
+          alignSelf: "center", textAlign: "center",
+          color: "var(--text-tertiary)",
+          fontSize: "11px", maxWidth: "90%",
+        },
+      }, bubble.text);
+    }
+    return h("div", {
+      "data-speaker": bubble.speaker,
+      className: props.caret ? "lv-caret" : undefined,
+      style: {
+        alignSelf: isUser ? "flex-end" : "flex-start",
+        maxWidth: "82%", overflowWrap: "anywhere",
+        padding: "4px 10px",
+        fontSize: "12px",
+        lineHeight: 1.45,
+        borderRadius: isUser ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+        background: isUser ? "rgba(127, 127, 127, 0.16)" : "rgba(99, 102, 241, 0.14)",
+        border: isUser ? "none" : "1px solid rgba(99, 102, 241, 0.22)",
+      },
+    }, bubble.text);
+  }
+
+  // Circular icon buttons for the voice controls (ChatGPT-style).
+  const LV_ICON_BTN_STYLE = {
+    display: "inline-flex", alignItems: "center", justifyContent: "center",
+    width: "30px", height: "30px", flexShrink: 0,
+    borderRadius: "9999px",
+    border: "1px solid rgba(127,127,127,0.35)",
+    background: "transparent",
+    color: "var(--text-secondary)",
+    cursor: "pointer",
+  };
+
+  function LVIconButton(opts) {
+    const SDK = window.__HERMES_PLUGIN_SDK__;
+    const h = SDK.React.createElement;
+    return h("button", {
+      type: "button",
+      disabled: Boolean(opts.disabled),
+      title: opts.title,
+      "aria-label": opts.ariaLabel,
+      onClick: opts.onClick,
+      style: LV_ICON_BTN_STYLE,
+    }, h("svg", {
+      viewBox: "0 0 24 24", width: 14, height: 14, fill: "none",
+      stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round",
+      "aria-hidden": "true",
+    }, opts.paths));
+  }
+
+  const LV_MIC_PATHS = [
+    ["path", { d: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" }],
+    ["path", { d: "M19 10v1a7 7 0 0 1-14 0v-1" }],
+    ["line", { x1: "12", x2: "12", y1: "19", y2: "22" }],
+  ];
+  const LV_STOP_PATHS = [
+    ["rect", { x: "7", y: "7", width: "10", height: "10", rx: "1.5" }],
+  ];
+  const LV_X_PATHS = [
+    ["line", { x1: "18", y1: "6", x2: "6", y2: "18" }],
+    ["line", { x1: "6", y1: "6", x2: "18", y2: "18" }],
+  ];
+
+  function LiveVoicePage() {
     const SDK = window.__HERMES_PLUGIN_SDK__;
     if (!SDK || !SDK.React || !SDK.hooks) {
       return "Live Voice requires a newer Hermes Dashboard plugin SDK.";
@@ -342,9 +482,9 @@
     const useRef = hooks.useRef;
     const useCallback = hooks.useCallback;
 
+    injectLiveStyles();
+
     const [gateway, setGateway] = useState({ loading: true });
-    const [chat, setChat] = useState(selectedChat);
-    const chatRef = useRef(chat);
     const [snapshot, setSnapshot] = useState(initialSnapshot);
     const [microphone, setMicrophone] = useState(initialMicrophone);
     const [playback, setPlayback] = useState(initialPlayback);
@@ -352,6 +492,9 @@
     const [clientLoading, setClientLoading] = useState(true);
     const [busyAction, setBusyAction] = useState("");
     const [pendingTaskActions, setPendingTaskActions] = useState([]);
+    const [bubbles, setBubbles] = useState([]);
+    const [partial, setPartial] = useState(null);
+    const [responseActive, setResponseActive] = useState(false);
 
     const clientRef = useRef(null);
     const audioRef = useRef(null);
@@ -359,6 +502,9 @@
     const audioUnsubscribersRef = useRef([]);
     const disconnectNoticeRef = useRef(null);
     const taskRequestsRef = useRef(new Map());
+    const partialRef = useRef(null);
+    const bubbleIdRef = useRef(0);
+    const transcriptScrollRef = useRef(null);
 
     const refreshStatus = useCallback(function () {
       setGateway(function (current) { return { ...current, loading: true, error: "" }; });
@@ -386,6 +532,12 @@
       };
     }, [refreshStatus]);
 
+    // Keep the newest transcript line in view while the conversation streams.
+    useEffect(function () {
+      const element = transcriptScrollRef.current;
+      if (element) element.scrollTop = element.scrollHeight;
+    }, [bubbles, partial]);
+
     useEffect(function () {
       let active = true;
       const clientUnsubscribers = [];
@@ -393,6 +545,39 @@
       function detachAudioListeners() {
         audioUnsubscribersRef.current.forEach(function (unsubscribe) { unsubscribe(); });
         audioUnsubscribersRef.current = [];
+      }
+
+      function commitBubble(speaker, text) {
+        bubbleIdRef.current += 1;
+        const bubble = { id: bubbleIdRef.current, speaker: speaker, text: text };
+        setBubbles(function (previous) {
+          const next = previous.concat([bubble]);
+          return next.length > MAX_TRANSCRIPT_BUBBLES ? next.slice(next.length - MAX_TRANSCRIPT_BUBBLES) : next;
+        });
+      }
+
+      function acceptTranscriptDelta(message) {
+        if (!active) return;
+        const speaker = message.speaker === "user" || message.speaker === "system" ? message.speaker : "assistant";
+        const text = typeof message.text === "string" ? message.text : "";
+        if (!text && !message.final) return;
+        const current = partialRef.current;
+        let next;
+        if (!current || current.speaker !== speaker) {
+          if (current && current.text) commitBubble(current.speaker, current.text);
+          next = { speaker: speaker, text: text };
+        } else if (current.text && current.text.startsWith(text)) {
+          next = { speaker: speaker, text: text };
+        } else {
+          next = { speaker: speaker, text: current.text + text };
+        }
+        partialRef.current = next;
+        setPartial(next.text ? next : null);
+        if (message.final) {
+          partialRef.current = null;
+          setPartial(null);
+          if (next.text) commitBubble(next.speaker, next.text);
+        }
       }
 
       loadBrowserClient()
@@ -454,18 +639,26 @@
                 });
               });
             }),
+            client.on("transcript.delta", acceptTranscriptDelta),
             client.on("response.started", function () {
               if (!active) return;
+              setResponseActive(true);
               const retained = disconnectNoticeRef.current;
               if (retained && !retained.sticky) disconnectNoticeRef.current = null;
             }),
+            client.on("response.completed", function () {
+              if (!active) return;
+              setResponseActive(false);
+            }),
             client.on("response.cancelled", function () {
               if (!active) return;
+              setResponseActive(false);
               const audio = audioRef.current;
               if (audio) audio.clearPlayback();
             }),
             client.on("response.failed", function (message) {
               if (!active) return;
+              setResponseActive(false);
               const audio = audioRef.current;
               if (audio) audio.clearPlayback();
               setNotice({ tone: "danger", text: clampText(message.error, 300) });
@@ -552,6 +745,7 @@
               setMicrophone(initialMicrophone());
               setPlayback(initialPlayback());
               setBusyAction("");
+              setResponseActive(false);
               taskRequestsRef.current.clear();
               setPendingTaskActions([]);
               setNotice(connectionClosedNotice(
@@ -584,33 +778,6 @@
       };
     }, [SDK]);
 
-    useEffect(function () {
-      function syncChat() {
-        const next = selectedChat();
-        if (next.key === chatRef.current.key) return;
-        chatRef.current = next;
-        setChat(next);
-        const client = clientRef.current;
-        if (client && ["connecting", "starting", "ready"].includes(client.getSnapshot().connection)) {
-          const audio = audioRef.current;
-          if (audio) audio.clearPlayback();
-          void disconnectSession(audio, client).catch(function (error) {
-            setNotice({ tone: "danger", text: friendlyError(error, "Could not detach voice from the previous chat.") });
-          });
-        }
-      }
-      // Browser navigation events cover Back/Forward. Hermes's router also
-      // changes the documented URL with pushState, which emits no event.
-      const interval = window.setInterval(syncChat, 250);
-      window.addEventListener("popstate", syncChat);
-      window.addEventListener("focus", syncChat);
-      return function () {
-        window.clearInterval(interval);
-        window.removeEventListener("popstate", syncChat);
-        window.removeEventListener("focus", syncChat);
-      };
-    }, []);
-
     function runAction(name, action) {
       setBusyAction(name);
       setNotice(null);
@@ -638,15 +805,18 @@
 
     function connect() {
       const client = clientRef.current;
-      const target = selectedChat();
-      if (!client || !target.active || !target.sessionId) return;
-      chatRef.current = target;
+      if (!client) return;
       disconnectNoticeRef.current = null;
+      // A dedicated voice conversation: every connect starts a new persisted
+      // Hermes session (mode "new"), so the transcript stays reviewable in /chat.
+      setBubbles([]);
+      setPartial(null);
+      partialRef.current = null;
+      setResponseActive(false);
       const audio = primePlaybackFromGesture();
       runAction("connect", function () {
-        const conversation = { mode: "resume", sessionId: target.sessionId };
+        const conversation = { mode: "new", title: "Voice conversation" };
         return client.connect({ conversation: conversation }).then(function () {
-          if (selectedChat().key !== target.key) return disconnectSession(audio, client);
           if (ensureAudioRef.current) ensureAudioRef.current();
           const connectedInputAudio = negotiatedInputAudio(client.getSnapshot(), inputAudio);
           const browserMicrophoneSupported = supportsBrowserMicrophone(connectedInputAudio);
@@ -657,9 +827,9 @@
               : connectedSessionNotice(connectedInputAudio, false, false),
           });
           void startMicrophoneAfterConnect(audio, connectedInputAudio, function () {
-            return clientRef.current === client && client.connected && audioRef.current === audio && selectedChat().key === target.key;
+            return clientRef.current === client && client.connected && audioRef.current === audio;
           }).then(function (microphoneStart) {
-            if (clientRef.current !== client || !client.connected || audioRef.current !== audio || selectedChat().key !== target.key) return;
+            if (clientRef.current !== client || !client.connected || audioRef.current !== audio) return;
             setNotice(microphoneStart.error
               ? {
                   tone: "warning",
@@ -758,7 +928,7 @@
 
     function loadTaskResult(task) {
       const client = clientRef.current;
-      if (!client || !client.connected || !task.result || task.result.output !== undefined || !task.result.truncated) return;
+      if (!client || !client.connected || !task.result || task.result.output === undefined || !task.result.truncated) return;
       runTaskAction("get:" + task.taskId, function () { return client.getTask(task.taskId); }, "Could not load this result. Try again.");
     }
 
@@ -767,12 +937,20 @@
     const connectControl = connectControlPresentation(gateway, clientLoading, busyAction, snapshot.connection);
     const connected = snapshot.connection === "ready";
     const session = snapshot.session;
+    const sessionId = session && session.conversation && session.conversation.sessionId
+      ? String(session.conversation.sessionId)
+      : null;
     const realtime = session && session.realtime ? session.realtime : {};
     const audioCapabilities = realtime.audio || gateway.audio || {};
     const inputAudio = audioCapabilities.input || {};
     const outputAudio = audioCapabilities.output || {};
     const browserMicSupported = supportsBrowserMicrophone(inputAudio);
     const inboxItems = taskInboxItems(snapshot);
+    const orbState = !connected ? "off"
+      : playback.active ? "speaking"
+      : microphone.active ? "listening"
+      : responseActive ? "thinking"
+      : "idle";
 
     function TaskCard(item) {
       const task = item.task;
@@ -796,7 +974,7 @@
           onToggle: function (event) { if (event.currentTarget.open) loadTaskResult(task); },
         },
           h("summary", null, task.state === "completed" ? "View result" : "View details"),
-          loading ? h("p", { role: "status" }, "Loading result…") : null,
+          loading ? h("p", { role: "status" }, "Loading result\u2026") : null,
           h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "20rem", overflow: "auto" } }, detail),
           needsResult ? h("p", { style: { opacity: 0.7 } },
             connected ? "Summary shown. Load the retained result for full details." : "Reconnect to load the retained result.",
@@ -808,7 +986,7 @@
             disabled: !connected || task.state === "stopping" || pendingTaskActions.includes("stop:" + task.taskId),
             onClick: function () { stopTask(task); },
             ariaLabel: "Stop task " + (task.title || task.taskId),
-          }, task.state === "stopping" ? "Stopping…" : "Stop task") : null,
+          }, task.state === "stopping" ? "Stopping\u2026" : "Stop task") : null,
           notification ? h(ControlButton, {
             disabled: !connected || pendingTaskActions.includes("ack:" + task.taskId),
             onClick: function () { acknowledgeTask(notification); },
@@ -818,55 +996,135 @@
       );
     }
 
-    return h(UI.Card, { "aria-label": "Live Voice" },
-      h(UI.CardContent, { style: { padding: "0.75rem 1rem" } },
-        h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" } },
-          h("strong", { style: { marginRight: "auto" } }, "Live Voice"),
-          h(UI.Badge, { variant: "outline", role: "status" },
-            playback.active ? "Speaking" : microphone.active ? "Listening" : connection.label,
+    const statusLine = connected
+      ? microphone.active
+        ? microphoneActiveGuidance(audioCapabilities.turnDetection)
+        : "Connected. You can keep talking while tasks run."
+      : gateway.loading
+        ? "Checking the companion gateway\u2026"
+        : gatewayState.detail;
+
+    return h("div", {
+      "aria-label": "Live Voice",
+      style: { maxWidth: "46rem", margin: "0 auto", padding: "1.25rem 1rem 2rem" },
+    },
+      h(UI.Card, null,
+        h(UI.CardContent, { style: { padding: "1.25rem" } },
+          h("div", { style: { display: "flex", alignItems: "center", gap: "0.875rem" } },
+            h(LVVoiceOrb, { state: orbState, size: 52 }),
+            h("div", { style: { flex: 1, minWidth: 0 } },
+              h("strong", { style: { fontSize: "1.05rem" } }, "Live Voice"),
+              h("div", {
+                style: {
+                  color: "var(--text-secondary)", fontSize: "0.8rem",
+                  marginTop: "0.125rem", overflowWrap: "anywhere",
+                },
+              }, statusLine),
+            ),
+            h(UI.Badge, { variant: "outline", role: "status" },
+              playback.active ? "Speaking" : microphone.active ? "Listening" : connection.label,
+            ),
           ),
-          connected ? h(ControlButton, {
-            disabled: busyAction === "disconnect", onClick: disconnect,
-            title: "End voice; background tasks keep running.",
-          }, "End voice") : h(ControlButton, {
-            disabled: connectControl.disabled || !chat.active || !chat.sessionId, onClick: connect,
-          }, connectControl.label === "Connect" ? "Start voice" : connectControl.label),
-          connected && browserMicSupported ? h(ControlButton, {
-            disabled: busyAction === "microphone", pressed: microphone.active,
-            onClick: microphone.active ? stopMicrophone : startMicrophone,
-          }, microphone.active
-            ? audioCapabilities.turnDetection === "disabled" ? "Stop & send turn" : "Pause microphone"
-            : "Start microphone") : null,
-          connected ? h(ControlButton, { onClick: interruptSpeech,
-            title: "Interrupt speech; background tasks keep running.",
-          }, "Interrupt speech") : null,
-          inboxItems.length ? h("details", { style: { flexBasis: "100%" }, "data-voice-tasks": true },
-            h("summary", { style: { cursor: "pointer" } }, "Tasks · " + taskInboxSummary(snapshot)),
+          h("div", {
+            ref: transcriptScrollRef,
+            "data-voice-transcript": true,
+            style: {
+              marginTop: "1rem", minHeight: "13rem", maxHeight: "40vh",
+              overflowY: "auto",
+              display: "flex", flexDirection: "column", gap: "0.5rem",
+              padding: "0.25rem",
+            },
+          },
+            bubbles.length === 0 && !partial
+              ? h("p", {
+                  style: {
+                    margin: "auto", padding: "1rem", textAlign: "center",
+                    color: "var(--text-tertiary)", fontSize: "0.85rem",
+                  },
+                }, connected
+                  ? "Listening \u2014 your conversation will appear here."
+                  : "Start a voice conversation to see the transcript.")
+              : null,
+            bubbles.map(function (bubble) {
+              return h(LVTranscriptBubble, { key: bubble.id, bubble: bubble });
+            }),
+            partial
+              ? h(LVTranscriptBubble, {
+                  key: "lv-partial",
+                  bubble: { speaker: partial.speaker, text: partial.text },
+                  caret: true,
+                })
+              : null,
+          ),
+          h("div", {
+            style: {
+              display: "flex", alignItems: "center", gap: "0.5rem",
+              marginTop: "1rem", flexWrap: "wrap",
+            },
+          },
+            connected
+              ? h(UI.Button, {
+                  type: "button", size: "sm",
+                  disabled: busyAction === "disconnect", onClick: disconnect,
+                  title: "End voice; background tasks keep running.",
+                }, busyAction === "disconnect" ? "Ending\u2026" : "End voice")
+              : h(UI.Button, {
+                  type: "button", size: "sm",
+                  disabled: connectControl.disabled, onClick: connect,
+                }, connectControl.label),
+            connected && browserMicSupported ? LVIconButton({
+              key: "lv-mic",
+              disabled: busyAction === "microphone",
+              title: microphone.active
+                ? audioCapabilities.turnDetection === "disabled" ? "Stop & send turn" : "Pause microphone"
+                : "Start microphone",
+              ariaLabel: microphone.active ? "Pause microphone" : "Start microphone",
+              onClick: microphone.active ? stopMicrophone : startMicrophone,
+              paths: microphone.active ? LV_STOP_PATHS : LV_MIC_PATHS,
+            }) : null,
+            connected ? LVIconButton({
+              key: "lv-interrupt",
+              title: "Interrupt speech; background tasks keep running.",
+              ariaLabel: "Interrupt speech",
+              onClick: interruptSpeech,
+              paths: LV_X_PATHS,
+            }) : null,
+            connected && sessionId
+              ? h("a", {
+                  href: "/chat?resume=" + encodeURIComponent(sessionId),
+                  style: {
+                    marginLeft: "auto", fontSize: "0.8rem",
+                    color: "var(--text-secondary)",
+                  },
+                }, "Open in chat")
+              : null,
+          ),
+          connected && microphone.active && audioCapabilities.turnDetection === "disabled"
+            ? h("p", { style: { marginTop: "0.5rem", color: "var(--text-tertiary)", fontSize: "0.8rem" } },
+                microphoneActiveGuidance("disabled"))
+            : null,
+          inboxItems.length ? h("details", { style: { marginTop: "1rem" }, "data-voice-tasks": true },
+            h("summary", { style: { cursor: "pointer" } }, "Tasks \u00b7 " + taskInboxSummary(snapshot)),
             h("div", { style: { display: "grid", gap: "0.5rem", marginTop: "0.75rem", maxHeight: "45vh", overflow: "auto" } },
               inboxItems.map(TaskCard),
             ),
           ) : null,
+          notice ? h("div", {
+            role: notice.tone === "danger" ? "alert" : "status",
+            style: {
+              display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.75rem",
+            },
+          },
+            h("span", { style: { flex: 1 } }, notice.text),
+            h(ControlButton, { onClick: function () { setNotice(null); }, ariaLabel: "Dismiss message" }, "Dismiss"),
+          ) : null,
         ),
-        !chat.sessionId ? h("p", null, "Select a saved chat in Hermes’s conversation list to start voice.") : null,
-        !connected && !gateway.ready ? h("p", { role: "status" }, gatewayState.detail) : null,
-        connected && microphone.active && audioCapabilities.turnDetection === "disabled"
-          ? h("p", null, microphoneActiveGuidance("disabled")) : null,
-        notice ? h("div", { role: notice.tone === "danger" ? "alert" : "status", style: { display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.5rem" } },
-          h("span", { style: { flex: 1 } }, notice.text),
-          h(ControlButton, { onClick: function () { setNotice(null); }, ariaLabel: "Dismiss message" }, "Dismiss"),
-        ) : null,
       ),
     );
   }
 
   const registry = window.__HERMES_PLUGINS__;
   if (registry && typeof registry.register === "function") {
-    registry.register(PLUGIN_NAME, function () {
-      const SDK = window.__HERMES_PLUGIN_SDK__;
-      return SDK.React.createElement("a", { href: "/chat" }, "Open Hermes Chat to use Live Voice.");
-    });
-    if (typeof registry.registerSlot === "function") {
-      registry.registerSlot(PLUGIN_NAME, "chat:top", LiveVoiceControls);
-    }
+    registry.register(PLUGIN_NAME, LiveVoicePage);
   }
 })();
